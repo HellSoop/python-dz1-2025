@@ -1,8 +1,10 @@
-from pydantic import BaseModel, ConfigDict, Field
-from uuid import UUID
-from tasks.abstract import Task
-from enum import Enum
+
 from typing import Optional
+from enum import Enum
+from asyncio import Event
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field
+from tasks.abstract import Task
 
 
 class TaskStatus(str, Enum):
@@ -19,6 +21,7 @@ class QueueTask(BaseModel):
     task: Task
     status: TaskStatus = TaskStatus.PENDING
     failed: Optional[Exception] = None
+    completed_event: Event = Field(default_factory=Event)
 
 
 class TaskInPriorityList(BaseModel):

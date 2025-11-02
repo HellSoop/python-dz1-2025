@@ -73,7 +73,8 @@ class AsyncTaskQueue:
             except Exception as ex:
                 task.status = TaskStatus.FAILED
                 task.failed = ex
-
+            
+            task.completed_event.set()
     
     async def add_task(self, task: Task) -> None:
         """
@@ -105,7 +106,16 @@ class AsyncTaskQueue:
             If the queue is stopped, this call must raise QueueNotStartedError.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not task_id in self.tasks:
+            raise ValueError('No such task in the queue')
+        if not self._running:
+            raise QueueNotStartedError
+        
+        await self.tasks[task_id].completed_event.wait()
+        res = self.tasks[task_id].status, self.tasks[task_id].failed
+
+        await self._remove_task(task_id)
+        return res
 
     async def get_task_status(self, task_id: UUID) -> TaskStatus:
         """
