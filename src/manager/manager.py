@@ -73,6 +73,8 @@ class AsyncTaskQueue:
         """
         if not isinstance(task, Task):
             raise ValueError(f"Expected <Task> type, got <{type(task)}>")
+        if task.id in self.tasks:
+            raise ValueError(f'Task is already in the queue')
 
         self.tasks[task.id] = QueueTask(task=task)
         insort(self.priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
