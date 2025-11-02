@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 class Task(ABC, BaseModel):
     """Abstract task"""
-    id: UUID = Field(..., default_factory=uuid4)
+    id: UUID = Field(default_factory=uuid4)
 
     """Priority is a number from 0 to 100. 100 is the highest priority."""
     priority: int = Field(..., ge=0, le=100)
