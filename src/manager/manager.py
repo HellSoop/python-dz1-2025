@@ -3,7 +3,7 @@ from typing import Optional
 from bisect import insort
 from uuid import UUID
 from tasks.abstract import Task
-from manager.task import TaskStatus, QueueTask
+from manager.task import TaskStatus, QueueTask, TaskInPriorityList
 
 class QueueNotStartedError(Exception):
     """Queue not started"""
@@ -19,8 +19,8 @@ class AsyncTaskQueue:
     """Asynchronous queue manager"""
     def __init__(self, max_workers: int = 3) -> None:
         self.max_workers = max_workers
-        self.tasks_in_work: list[QueueTask] = []
-        self.completed_tasks: dict[UUID, QueueTask] = {}
+        self.priority_list: list[TaskInPriorityList] = []
+        self.tasks: dict[UUID, QueueTask] = {}
         self._running = False
         self.workers: list[asyncio.Task] = []
 
@@ -53,8 +53,9 @@ class AsyncTaskQueue:
             When the task is finished, it sets its status to TaskStatus.DONE if it was successful
             if it was not successful, it sets its status to TaskStatus.FAILED and sets the failed attribute to the exception
         """
-        while self._running and self.tasks_in_work:
-            task = self.tasks_in_work.pop(0)
+        while self._running and self.priority_list:
+            task_data = self.priority_list.pop(0)
+            task = self.tasks[task_data.id]
             task.status = TaskStatus.RUNNING
 
             try:
@@ -63,11 +64,9 @@ class AsyncTaskQueue:
             except Exception as ex:
                 task.status = TaskStatus.FAILED
                 task.failed = ex
-                
-            self.completed_tasks[task.task.id] = task
-            
+
     
-    async def add_task(self, task: Task) -> None:
+    def add_task(self, task: Task) -> None:
         """
             Add a task to the queue. Must work, even if the queue is stopped.
             If task id is already in the queue, this call must raise ValueError.
@@ -75,7 +74,8 @@ class AsyncTaskQueue:
         if not isinstance(task, Task):
             raise ValueError(f"Expected <Task> type, got <{type(task)}>")
 
-        insort(self.tasks_in_work, QueueTask(task=task), key=lambda qt: qt.task.priority)
+        self.tasks[task.id] = QueueTask(task=task)
+        insort(self.priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
 
     
     async def remove_task(self, taskId: UUID):
