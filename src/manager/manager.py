@@ -93,11 +93,14 @@ class AsyncTaskQueue:
         """
         raise NotImplementedError
 
-    async def get_task_status(self, taskId: UUID) -> TaskStatus:
+    def get_task_status(self, taskId: UUID) -> TaskStatus:
         """
             Get the status of a task. If the queue is stopped, this call must raise QueueNotStartedError.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not taskId in self.tasks:
+            raise ValueError('No such task in queue')
+        
+        return self.tasks[taskId].status
 
 
