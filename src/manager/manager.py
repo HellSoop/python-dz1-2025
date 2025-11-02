@@ -40,11 +40,20 @@ class AsyncTaskQueue:
         await asyncio.gather(*self.workers)
         self.workers.clear()
     
-    async def _remove_task(self, taskId: UUID):
+    async def _remove_task(self, task_id: UUID) -> None:
         """
             Removes task from the queue and other task related data structures
         """
-        raise NotImplementedError
+        if self.tasks[task_id].status == TaskStatus.RUNNING:
+            raise RuntimeError('Attempting to remove a running task')
+
+        if self.tasks[task_id].status == TaskStatus.PENDING:
+            for i in range(len(self.priority_list)):
+                if self.priority_list[i].id == task_id:
+                    self.priority_list.pop(i)
+                    break
+
+        del self.tasks[task_id]
     
     async def _worker(self) -> None:
         """
@@ -66,7 +75,7 @@ class AsyncTaskQueue:
                 task.failed = ex
 
     
-    def add_task(self, task: Task) -> None:
+    async def add_task(self, task: Task) -> None:
         """
             Add a task to the queue. Must work, even if the queue is stopped.
             If task id is already in the queue, this call must raise ValueError.
@@ -80,14 +89,17 @@ class AsyncTaskQueue:
         insort(self.priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
 
     
-    async def remove_task(self, taskId: UUID):
+    async def remove_task(self, task_id: UUID):
         """
             Remove a task from the queue. Must work, even if the queue is stopped.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not task_id in self.tasks:
+            raise ValueError('No such task in the queue')
+        
+        await self._remove_task(task_id)
 
-    async def wait_for_task(self, taskId: UUID) -> tuple[TaskStatus, Optional[Exception]]:
+    async def wait_for_task(self, task_id: UUID) -> tuple[TaskStatus, Optional[Exception]]:
         """
             Wait for a task to finish. After this call, the task is removed from the queue.
             If the queue is stopped, this call must raise QueueNotStartedError.
@@ -95,14 +107,14 @@ class AsyncTaskQueue:
         """
         raise NotImplementedError
 
-    def get_task_status(self, taskId: UUID) -> TaskStatus:
+    async def get_task_status(self, task_id: UUID) -> TaskStatus:
         """
             Get the status of a task. If the queue is stopped, this call must raise QueueNotStartedError.
             If the task is not found, this call must raise ValueError.
         """
-        if not taskId in self.tasks:
+        if not task_id in self.tasks:
             raise ValueError('No such task in queue')
         
-        return self.tasks[taskId].status
+        return self.tasks[task_id].status
 
 
