@@ -23,7 +23,7 @@ class AsyncTaskQueue:
         self.tasks: dict[UUID, QueueTask] = {}
         self._running = False
         self.workers: list[asyncio.Task] = []
-        self.got_active_tasks_event = asyncio.Event()
+        self.wake_up_workers = asyncio.Event()
 
     async def start(self) -> None:
         """
@@ -38,6 +38,7 @@ class AsyncTaskQueue:
             Stop the queue
         """
         self._running = False
+        self.wake_up_workers.set()
         await asyncio.gather(*self.workers)
         self.workers.clear()
     
@@ -64,10 +65,8 @@ class AsyncTaskQueue:
             if it was not successful, it sets its status to TaskStatus.FAILED and sets the failed attribute to the exception
         """
         while self._running:
-            while self.priority_list:
+            if self.priority_list:
                 task_data = self.priority_list.pop()
-                if not self.priority_list:
-                    self.got_active_tasks_event.clear()
 
                 task = self.tasks[task_data.id]
                 task.status = TaskStatus.RUNNING
@@ -81,7 +80,9 @@ class AsyncTaskQueue:
                 
                 task.completed_event.set()
             
-            await self.got_active_tasks_event.wait()
+            else:
+                self.wake_up_workers.clear()
+                await self.wake_up_workers.wait()
     
     async def add_task(self, task: Task) -> None:
         """
@@ -95,7 +96,7 @@ class AsyncTaskQueue:
 
         self.tasks[task.id] = QueueTask(task=task)
         insort(self.priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
-        self.got_active_tasks_event.set()
+        self.wake_up_workers.set()
 
     
     async def remove_task(self, task_id: UUID) -> None:
