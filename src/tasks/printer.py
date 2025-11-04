@@ -1,11 +1,10 @@
 import asyncio
-from pydantic import Field
 from tasks.abstract import Task
 
 
 class PrinterTask(Task):
-    print_str: str = Field('default')
-    delay: int = Field(3)
+    print_str: str = 'default'
+    delay: int = 3
 
     async def execute(self) -> None:
         await asyncio.sleep(self.delay)
