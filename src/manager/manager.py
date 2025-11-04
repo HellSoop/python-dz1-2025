@@ -19,11 +19,11 @@ class AsyncTaskQueue:
     """Asynchronous queue manager"""
     def __init__(self, max_workers: int = 3) -> None:
         self.max_workers = max_workers
-        self.priority_list: list[TaskInPriorityList] = []
         self.tasks: dict[UUID, QueueTask] = {}
+        self._priority_list: list[TaskInPriorityList] = []
         self._running = False
-        self.workers: list[asyncio.Task] = []
-        self.wake_up_workers = asyncio.Event()
+        self._workers: list[asyncio.Task] = []
+        self._wake_up_workers = asyncio.Event()
 
     async def start(self) -> None:
         """
@@ -31,16 +31,16 @@ class AsyncTaskQueue:
         """
         self._running = True
         for _ in range(self.max_workers):
-            self.workers.append(asyncio.create_task(self._worker()))
+            self._workers.append(asyncio.create_task(self._worker()))
             
     async def stop(self) -> None:
         """
             Stop the queue
         """
         self._running = False
-        self.wake_up_workers.set()
-        await asyncio.gather(*self.workers)
-        self.workers.clear()
+        self._wake_up_workers.set()
+        await asyncio.gather(*self._workers)
+        self._workers.clear()
     
     async def _remove_task(self, task_id: UUID) -> None:
         """
@@ -50,9 +50,9 @@ class AsyncTaskQueue:
             raise RuntimeError('Attempting to remove a running task')
 
         if self.tasks[task_id].status == TaskStatus.PENDING:
-            for i in range(len(self.priority_list)):
-                if self.priority_list[i].id == task_id:
-                    self.priority_list.pop(i)
+            for i in range(len(self._priority_list)):
+                if self._priority_list[i].id == task_id:
+                    self._priority_list.pop(i)
                     break
 
         del self.tasks[task_id]
@@ -65,8 +65,8 @@ class AsyncTaskQueue:
             if it was not successful, it sets its status to TaskStatus.FAILED and sets the failed attribute to the exception
         """
         while self._running:
-            if self.priority_list:
-                task_data = self.priority_list.pop()
+            if self._priority_list:
+                task_data = self._priority_list.pop()
 
                 task = self.tasks[task_data.id]
                 task.status = TaskStatus.RUNNING
@@ -81,8 +81,8 @@ class AsyncTaskQueue:
                 task.completed_event.set()
             
             else:
-                self.wake_up_workers.clear()
-                await self.wake_up_workers.wait()
+                self._wake_up_workers.clear()
+                await self._wake_up_workers.wait()
     
     async def add_task(self, task: Task) -> None:
         """
@@ -95,8 +95,8 @@ class AsyncTaskQueue:
             raise ValueError(f'Task is already in the queue')
 
         self.tasks[task.id] = QueueTask(task=task)
-        insort(self.priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
-        self.wake_up_workers.set()
+        insort(self._priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
+        self._wake_up_workers.set()
 
     
     async def remove_task(self, task_id: UUID) -> None:
