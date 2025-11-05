@@ -1,7 +1,9 @@
-from typing import Dict, Optional
+import asyncio
+from typing import Optional
+from bisect import insort
 from uuid import UUID
 from tasks.abstract import Task
-from manager.task import TaskStatus, QueueTask
+from manager.task import TaskStatus, QueueTask, TaskInPriorityList
 
 class QueueNotStartedError(Exception):
     """Queue not started"""
@@ -13,73 +15,125 @@ class QueueNotStartedError(Exception):
 # Те методы, которые начинаются с подчёркивания можете не писать, если вы не считаете их нужными для вашей реализации, но 
 # публичные методы должны быть реализованы и проходить тесты.
 class AsyncTaskQueue:
-    _sleep_time = 1.
 
     """Asynchronous queue manager"""
-    def __init__(self, max_workers: int = 3):
+    def __init__(self, max_workers: int = 3) -> None:
         self.max_workers = max_workers
+        self.tasks: dict[UUID, QueueTask] = {}
+        self._priority_list: list[TaskInPriorityList] = []
+        self._running = False
+        self._workers: list[asyncio.Task] = []
+        self._wake_up_workers = asyncio.Event()
 
-    async def start(self):
+    async def start(self) -> None:
         """
             Start the queue
         """
-        raise NotImplementedError
+        self._running = True
+        for _ in range(self.max_workers):
+            self._workers.append(asyncio.create_task(self._worker()))
             
-    async def stop(self):
+    async def stop(self) -> None:
         """
             Stop the queue
         """
-        raise NotImplementedError
+        self._running = False
+        self._wake_up_workers.set()
+        await asyncio.gather(*self._workers)
+        self._workers.clear()
     
-    async def _pop_task(self) -> Optional[QueueTask]:
-        """
-            Pops most urgent task from the queue
-        """
-        raise NotImplementedError
-    
-    async def _remove_task(self, taskId: UUID):
+    async def _remove_task(self, task_id: UUID) -> None:
         """
             Removes task from the queue and other task related data structures
         """
-        raise NotImplementedError
+        if self.tasks[task_id].status == TaskStatus.RUNNING:
+            raise RuntimeError('Attempting to remove a running task')
+
+        if self.tasks[task_id].status == TaskStatus.PENDING:
+            for i in range(len(self._priority_list)):
+                if self._priority_list[i].id == task_id:
+                    self._priority_list.pop(i)
+                    break
+
+        del self.tasks[task_id]
     
-    async def _worker(self):
+    async def _worker(self) -> None:
         """
             Worker coroutine that executes tasks
             When start executing a task, it sets its status to TaskStatus.RUNNING
             When the task is finished, it sets its status to TaskStatus.DONE if it was successful
             if it was not successful, it sets its status to TaskStatus.FAILED and sets the failed attribute to the exception
         """
-        raise NotImplementedError
+        while self._running:
+            if self._priority_list:
+                task_data = self._priority_list.pop()
+
+                task = self.tasks[task_data.id]
+                task.status = TaskStatus.RUNNING
+
+                try:
+                    await task.task.execute()
+                    task.status = TaskStatus.DONE
+                except Exception as ex:
+                    task.status = TaskStatus.FAILED
+                    task.failed = ex
+                
+                task.completed_event.set()
             
+            else:
+                self._wake_up_workers.clear()
+                await self._wake_up_workers.wait()
     
-    async def add_task(self, task: Task):
+    async def add_task(self, task: Task) -> None:
         """
             Add a task to the queue. Must work, even if the queue is stopped.
             If task id is already in the queue, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not isinstance(task, Task):
+            raise ValueError(f"Expected <Task> type, got <{type(task)}>")
+        if task.id in self.tasks:
+            raise ValueError(f'Task is already in the queue')
+
+        self.tasks[task.id] = QueueTask(task=task)
+        insort(self._priority_list, TaskInPriorityList(id=task.id, priority=task.priority), key=lambda t: t.priority)
+        self._wake_up_workers.set()
+
     
-    async def remove_task(self, taskId: UUID):
+    async def remove_task(self, task_id: UUID) -> None:
         """
             Remove a task from the queue. Must work, even if the queue is stopped.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not task_id in self.tasks:
+            raise ValueError('No such task in the queue')
+        
+        await self._remove_task(task_id)
 
-    async def wait_for_task(self, taskId: UUID) -> (TaskStatus, Optional[Exception]):
+    async def wait_for_task(self, task_id: UUID) -> tuple[TaskStatus, Optional[Exception]]:
         """
             Wait for a task to finish. After this call, the task is removed from the queue.
             If the queue is stopped, this call must raise QueueNotStartedError.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not task_id in self.tasks:
+            raise ValueError('No such task in the queue')
+        if not self._running:
+            raise QueueNotStartedError
+        
+        await self.tasks[task_id].completed_event.wait()
+        res = self.tasks[task_id].status, self.tasks[task_id].failed
 
-    async def get_task_status(self, taskId: UUID) -> TaskStatus:
+        await self._remove_task(task_id)
+        return res
+
+    async def get_task_status(self, task_id: UUID) -> TaskStatus:
         """
             Get the status of a task. If the queue is stopped, this call must raise QueueNotStartedError.
             If the task is not found, this call must raise ValueError.
         """
-        raise NotImplementedError
+        if not task_id in self.tasks:
+            raise ValueError('No such task in queue')
+        
+        return self.tasks[task_id].status
 
 
