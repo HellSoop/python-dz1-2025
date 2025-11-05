@@ -77,7 +77,8 @@ async def test_file_read_task(queue, tmp_file):
 
     assert status == TaskStatus.DONE
     assert error is None
-    assert "hello world" in task.result
+    assert task.result is not None
+    assert "hello world" in task.result.decode()
 
 
 @pytest.mark.asyncio
@@ -200,7 +201,7 @@ async def test_many_priorities():
     await queue.start()
 
     await asyncio.gather(
-        *[queue.wait_for_task(t.task.id) for t in list(queue._tasks.values())]
+        *[queue.wait_for_task(t.task.id) for t in queue.tasks.values()]
     )
     await queue.stop()
 
