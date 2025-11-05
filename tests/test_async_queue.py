@@ -147,7 +147,7 @@ async def test_http_download_task(mocker, queue):
         async def __aexit__(self, *args):
             pass
 
-        def get(self, url):  
+        async def get(self, url):  
             return DummyResponse() 
 
     mocker.patch("tasks.net.aiohttp.ClientSession", DummySession)
